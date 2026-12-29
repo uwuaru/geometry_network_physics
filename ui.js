@@ -351,7 +351,8 @@ fNew.add(params, 'areaLaw', {
   'Trapped wave: U = kT / √A': 'wave',
   'Inverse area: U = kT / A': 'inverse',
   'Inverse square: U = kT / A²': 'invsq'
-}).name('Area law').onChange(resetRef);
+}).name('Area law (solids: the same law on the volume)').onChange(resetRef);
+if (GEO.solids) fNew.add(params, 'solidsMode', { 'Faces + volume': 'both', 'Faces only': 'faces', 'Volume only': 'volume' }).name('Solids hold energy in').onChange(resetRef);
 fNew.add(params, 'autoStep').name('Auto step size (area law / double well / LJ / bounded)');
 fNew.add(params, 'substeps', 4, 60, 1).name('Substeps');
 const refreshGui = (g) => { g.__controllers.forEach(c => c.updateDisplay()); Object.values(g.__folders).forEach(refreshGui); };
