@@ -1,7 +1,18 @@
 PRIMAL TENSION SIMULATIONS - MATHEMATICAL REFERENCE
-Version 0.24 (28 December 2026) - the area law replaces the pressure
-Matches: primal-tension v5.9 (index.html, geometry.js, math.js, ui.js)
-Change from 0.23 (the area law):
+Version 0.25 (28 December 2026) - volume energy for the solids (m7.x)
+Matches: primal-tension v6.0 (index.html, geometry.js, math.js, ui.js)
+Change from 0.24 (volume):
+  - Every enclosed space holds energy under the selected area law: a FACE by its area (dimension 2, as before) and a SOLID by its volume (dimension 3).
+    Same kT, no ratio, no starting size in any energy or force. Wave law: U = kT / size^(1/dimension), i.e. kT / sqrt(A) for a face and kT / V^(1/3) for a
+    solid. The other laws are applied to the size itself (Section 4.3a). m7.1-m7.6 only; m1-m6 are unchanged (m3 and m4 have no closed surfaces).
+  - Solids per model: m7.1 1, m7.2 1, m7.3 5, m7.4 10, m7.5 5, m7.6 22. In a compound every solid holds its own volume energy, even where solids overlap.
+    A face shared by two solids is one cell (its area energy is counted once); no such face occurs in the current models.
+  - Volume = signed sum over the faces of each solid, every face oriented outward, each face split into triangles from the average of its corners, or from
+    its own middle point (m7.1). The force is the exact gradient (4.7). The same absolute guard 1e-12 as for area. The solid thickness (3 V / surface) enters the
+    automatic step (8.5).
+  - New switch 'Solids hold energy in' (Physics folder, m7.x only): faces + volume (default), faces only, volume only (setting solidsMode; saved and in the URL).
+  - Nothing else in the physics changed. The verification record (Section 12) has the numbers, including the failures.
+Changes in 0.24 (the area law; "Change from 0.23" in that version):
   - PRESSURE IS GONE. There is no pressure setting, no rho, no P = rho kT, no per-model pressure and no "pressure that suits this model" button.
     Tension kT is the only strength. Every cell, in every model, follows ONE area law of the cell's current area A (unit area = 1) and kT only:
         off      U = 0                 dU/dA = 0
@@ -18,7 +29,7 @@ Change from 0.23 (the area law):
   - The drift readout divides by |E_ref| (the gas law can make the total energy negative); the absolute drift is used only when |E_ref| < 1e-6.
   - The old equilibrium tables and force-free pressures (1.6b, 1.7, 1.7b, 1.9, 1.10) belonged to the pressure law. They are removed (1.7, 1.7b, 1.9,
     1.10) or kept and clearly marked OLD (1.6b record, Section 12). Models now start out of balance, on purpose; nothing was rescaled or tuned.
-  - Not done on purpose: no volume energy for the 3D solids (open issue 10.10); no change to link laws, inertia, anchors, geometry or start positions.
+  - (0.24 left the volume energy for later; it is added in 0.25.) No change to link laws, inertia, anchors, geometry or start positions.
   - Section 12 has the new verification record, with the failures.
 Changes in 0.23:
   - m7.3 is the compound of five cubes and m7.4 the compound of ten tetrahedra (five star tetrahedra); every crossing of two edges of different solids is a point (Section 1.10e).
@@ -231,7 +242,7 @@ only approximated by the polygon plus three fixed-radius segments.
 
 1.10 m7.x, platonic solids. Every solid is a network: corners are points, edges are strings (straight), faces are cells (the face's corners in
 order, including any point that splits one of its sides; starting normal n0 from its starting vector area). Under the area law each face resists shrinking,
-so a closed solid is held open by its faces only: there is NO volume energy (open issue 10.10). No centre point, no anchors. A fixed unit-sphere overlay (pink shell and xyz circles) is drawn.
+and the same law on the VOLUME of each solid holds it open (4.7). No centre point, no anchors in the plain models (switches add them). A fixed unit-sphere overlay (pink shell and xyz circles) is drawn.
   m7.1 icosahedron   12 points, 30 strings, 20 triangles; edge 1.0515; one orientation as in the 'Inner Solids' file (rotation atan2(1, phi)).
   m7.2 dodecahedron  20 points, 30 strings, 12 pentagons; edge 0.7136; the inner dodecahedron of the compound (the crossings of the icosahedron's
                      next-nearest chords) scaled to radius 1; each pentagon = the five corners nearest an icosahedron corner direction.
@@ -329,12 +340,32 @@ Nothing depends on the starting area, a cell's size or the model. The 'pressure'
 Numerical guard (NOT physics): below one tiny absolute area AREA_MIN = 1e-12, the same for every cell, the energy continues as the straight line
 through (AREA_MIN, f(AREA_MIN)) with slope f'(AREA_MIN), so that the energy and force stay finite if an area reaches zero. Normal runs never get there.
 The gas law is negative for A > 1 and unbounded below as A grows, so the total energy can be negative; the laws have no upper limit on area except
-that the link energy then grows. code: areaLawRaw(), areaTU().
+that the link energy then grows. code: sizeLawRaw(), sizeTU(), areaTU().
+4.3a The same laws for every enclosed space. Let S be the size of the space (area A of a face, dimension 2; volume V of a solid, dimension 3; unit size = 1):
+      law      U(S, dim)             dU/dS
+      gas      -kT ln S              -kT / S
+      wave     kT / S^(1/dim)        -kT / (dim S^(1/dim + 1))          (dim 2: kT / sqrt(A); dim 3: kT / V^(1/3))
+      inverse  kT / S                -kT / S^2
+      invsq    kT / S^2              -2 kT / S^3
+Only the wave law has the dimension in it (the user's rule: kT / size^(1/dimension)). For gas, inverse and invsq the law is applied to the size itself,
+so a solid follows -kT ln V, kT / V, kT / V^2. THIS IS MY CHOICE where the rule was not given: see open issue 10.13. Guard: S below 1e-12 continues as a
+straight line (the same absolute number for area and volume); numerical guard, not physics. code: sizeTU(S, kT, dim); areaTU = dim 2; volTU = dim 3.
 4.4 Force. u = A_vec / A,   F_k = -f'(A_eff) (1/2) u cross (x_{k-1} - x_{k+1}),   A_eff = max(A, AREA_MIN)  (sign: the area law pushes the corners outward).
 The forces on one cell sum to zero; linear and angular momentum are conserved by this term. code: evalAll() (the cell loop; only when the area law is not off).
 4.5 A cell is counted flipped when the z component of A_vec is negative. "Smallest cell" = min A_c / A0_c (a readout only, the one place A0 is used). code: cellStats().
+4.7 Volume energy of a solid (m7.x). A solid is a list of faces (loops of points, including the points that split their sides), each with a sign s = +1 or -1
+that makes it outward (fixed once at the start from the face's start normal against the vector from the solid's own centre; a solid's centre is the mean of its
+corners). For a face with loop p_0 .. p_{n-1} and apex c (the face's own middle point, or the mean of its corners if it has none):
+      W = sum_k p_k cross p_{k+1},      V_face = s c . W / 6,      V = sum over the faces of the solid.
+(the tetrahedra 0, c, p_k, p_{k+1}; for a closed surface V does not depend on the origin, and bent faces work because the apex is a point of the face's own
+middle). Surface S = sum of the triangle areas (c, p_k, p_{k+1}); thickness t = 3 V / S (for a sphere: the radius). Energy U = f(V, kT, 3) (4.3a).
+Force: F = -(dU/dV) grad V with, for the corner p_k of a face,
+      grad_k V = s/6 [ c cross (p_{k-1} - p_{k+1}) + W / n ]     (the W/n term is the apex c = mean of the corners; for an own middle point the apex gets s W / 6)
+Each solid holds its own volume, also where solids overlap (compounds). Linear and angular momentum are conserved (the gradient sums to zero over a closed surface).
+Orientation sign s is fixed at the start: a solid turned inside out has V < 0 and is pushed back out by the guard line. code: SOLIDS, evalAll() (volE).
+Modes ('Solids hold energy in'): faces + volume (default); faces only (identical to 0.24); volume only (the faces carry no energy, but still enter the step estimate).
 4.6 Limits. Topology is fixed: nothing stops a node from crossing a string of a non-adjacent cell with all areas still positive.
-The cell term exists for planar graphs and circle networks only (not for 3D volumes: no volume energy).
+The face term exists for planar graphs, circle networks and the faces of the m7.x solids; the volume term (4.7) only for the m7.x solids (m3.x and m4.x have circles, not closed surfaces, so no volume).
 
 --------------------------------------------------------------------------------------------------
 5. INERTIA (to be reworked)
@@ -404,7 +435,7 @@ steeper the law the stiffer a thinning cell. A fixed h then fails. Rule: inside 
       a_max, v_max over unlocked nodes;  r_min = min of lastMinR (smallest cell 2 A / perimeter, A = polygon area + curved segments) and lastMinChord
       (smallest chord, all strings); floor 1e-6 (the loop: R).
       h = min( 1/substeps, sqrt(0.25 r_min / a_max), 0.25 r_min / v_max, remaining time ).
-(The area-law case and the double well / LJ / bounded case share this one rule for every model.)
+For a solid the thickness 3 V / S (4.7) also enters r_min (never below 1e-6 through the floor). (The area-law case and the double well / LJ / bounded case share this one rule for every model.)
 At the cap the frame ends early (slow motion instead of blow-up). This is a heuristic, not a stability proof.
 Spring bound without cells: omega^2 <= 2 kT deg_max / m (constant masses).
 
@@ -433,8 +464,14 @@ and had more colour options; they are removed.) The overlay lines (spheres, xyz 
   8. m6.x lattices and other models with tiny cells start far out of balance and push outward hard; this was not corrected (no rescaling).
   9. The cell finder (4.1) skips cells with area below 1e-6, so those cells do NOT follow the area law: the known case is 20 cells in pent21 (m6.2,
      area 3.5e-7). (Not every cell below 1e-6 is a defect of the model; but they carry no energy, which breaks the "every cell, same rule" statement.)
-  10. 3D solids (m7.x, and the sphere models) have face-area energy only; there is no volume energy. A closed solid is held open only by its faces.
+  10. 3D solids (m7.x) hold face-area AND volume energy since 0.25 (4.7). The sphere models m3.x and m4.x are circles, not closed surfaces: no volume energy.
   11. Inertia still uses each string's STARTING length (5), which is a per-string size, against the universality rule.
+  13. The volume law for gas, inverse and invsq was not specified: only wave (kT / V^(1/3)) was. I applied each of them to V itself (4.3a). UNDECIDED.
+  14. OVERLAPPING SOLIDS EACH HOLD THEIR OWN ENERGY (m7.3 five cubes, m7.4 ten tetrahedra, m7.5 five octahedra, m7.6 22 solids). The energy of the space
+      where several solids overlap is counted once per solid. UNDECIDED whether that is right.
+  15. Volume of the nested m7.6 solids: the inner solids are tiny (volumes down to 0.046); with faces + volume the m7.6 starts with the energy raised from
+      18.5 to 20.8 (wave) and, with the inverse laws, to 51 and 461 (inverse, invsq); the invsq drift is 2.9e-2.
+  16. The orientation sign of a face is fixed at the start from a convex start; if a model were started inside out, the sign would be wrong.
   12. The gas law makes the total energy negative for areas above 1; it has no minimum in area, only the link energy stops large areas.
 
 --------------------------------------------------------------------------------------------------
@@ -446,6 +483,40 @@ energy and step code (everything runs through evalAll()).
 
 --------------------------------------------------------------------------------------------------
 --------------------------------------------------------------------------------------------------
+12. VERIFICATION RECORD, 0.25 (28 December 2026; node, with THREE / DOM stand-ins running the page's own code; NOT run in a real browser)
+--------------------------------------------------------------------------------------------------
+Method as in 12.0 below. Link law spring (hooke), kT 0.05, area law = volume law as chosen.
+12.A Solids and starting volumes (radius 1). PASSED. Solids per model: m7.1 1, m7.2 1, m7.3 5, m7.4 10, m7.5 5, m7.6 22 (as required). Cells unchanged
+   (20, 12, 30, 40, 40, 142): no face is shared by two solids in these models, so no face was merged.
+      icosahedron 2.5362   dodecahedron 2.7852   cube 1.5396   octahedron 1.3333   tetrahedron 0.5132
+   (m7.6 holds the solids at their own nested radii: 2.5362, 0.4964, 0.2744, 0.0915, 0.0457 = the unit-radius volumes times radius^3.)
+12.B Force = -dU/dx (central differences h = 1e-6, 40 random coordinates, random 3D displacement 0.04), every m7.x model, every area law, all three
+   modes (faces + volume, volume only, faces only). PASSED. Worst relative error: 4.1e-5 (m7.1, faces only, gas); every other case <= 6e-6; the volume
+   term alone <= 3.8e-6. m7.1 includes the face middle points as apex.
+12.C Dynamics, 60 frames, 20 substeps, auto step on, hooke link law, from the start state of each model (faces + volume, default):
+      energy drift, anchors on:   m7.1 <= 3.4e-5 (invsq), m7.2 <= 1.2e-5, m7.3 <= 1.3e-5, m7.4 <= 2.9e-5, m7.5 <= 1.4e-5,
+                                   m7.6: gas 1.9e-5, wave 2.0e-5, inverse 4.9e-4, invsq 2.9e-2.   No 600-step cap hit in any of them.
+      energy drift, anchors off:  same sizes (m7.6 invsq 2.9e-2, inverse 4.9e-4); momentum |p| / (sum m |v|) between 2e-17 and 1e-15 on every model and law
+                                   (conserved).
+      volume only, anchors off:   m7.1 wave 3.5e-4 (26 steps a frame), gas 4.2e-4 with ONE frame at the 600-step cap; m7.6 wave 2.6e-4, gas 1.6e-4 with ONE
+                                   frame at the cap, invsq 1.7e-2; everything else <= 7e-5; momentum conserved (<= 8e-15).
+      faces only:                  identical to v0.24 (m7.6 E0 18.519, drift 1.7e-5): the new code changes nothing when the volume is switched off.
+   Nothing blew up. The starting energy rose (faces + volume against faces only: m7.1 2.59 against 2.55 for wave with anchors off; m7.6 20.8 against 18.5).
+12.D One cube (8 points, 12 strings, 6 faces, 1 solid; spring + wave; a test model added to a COPY of the geometry file, not in the sim). Balance side by
+   bisection of the force along the scale, at kT 0.05 and kT 0.26 (identical):
+      faces only 0.7937 (expected 0.794)   volume only 0.4368 (0.437)   faces + volume 0.8355 (0.836; exactly (7/12)^(1/3) = 0.83546)
+   Closed forms: 12 s = 6 / s^2 (faces), 12 s = 1 / s^2 (volume), 12 s = 7 / s^2 (both). The gradient at the balance is 1e-17 (all components).
+12.E Damped relaxation, damping in the TEST only (exp(-0.4 h) on the velocities, 60000 steps of h = 0.05), starting from a 2 x 1 x 0.5 box and from a cube of
+   side 0.8 with one face twisted by 25 degrees. In all six runs the shape returned to a cube (all 12 sides equal to 1e-4, twist 0.00 degrees):
+      faces only: side 0.7937 | volume only: side 0.4368 | faces + volume: side 0.8355.   Both starts, all three settings.
+   (This single cube has no neighbours; it says nothing about the compounds.)
+12.F Settings: solidsMode saved and restored with the other settings (checked: 'volume' came back, an invalid value falls back to 'both') and read from the
+   URL (solidsMode=faces). The switch is added only when the model has solids (m7.x). m1-m6 unchanged: energy and accelerations of 11 models identical to v0.24
+   (differences <= 2e-11, rounding of the new power function). All 22 models load. 
+12.G Not checked: a real browser (drawing, the new dropdown), GitHub upload. The m7.6 inverse and inverse-square laws drift more (4.9e-4, 2.9e-2): see 10.
+
+The record of 0.24 (area law) follows unchanged.
+
 12. VERIFICATION RECORD, 0.24 (28 December 2026; node, with THREE / DOM stand-ins running the page's own code; NOT run in a real browser)
 --------------------------------------------------------------------------------------------------
 Method: the real files (geometry.js, math.js, ui.js) loaded in one script context; spring link law unless stated; kT 0.05 unless stated.
