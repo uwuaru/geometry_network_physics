@@ -102,7 +102,7 @@ const GEOMETRIES = {
 /* ---- Every model is a list of points and strings; the physics is the same for all of them (math doc, Section 1).
    A model only says: where its points are, which pairs are strings, whether a string is straight or an arc of a
    circle, which loops of strings enclose an area (cells), and a few starting values. ---- */
-const UNIVERSAL_DEFAULTS = { massByStrings: true, stringInertia: 1.0, linkLaw: 'hooke', areaLaw: 'wave',
+const UNIVERSAL_DEFAULTS = { massByStrings: true, stringInertia: 1.0, linkLaw: 'hooke', areaLaw: 'wave', solidsMode: 'both',
                              colorByTension: true, showSphere: true, showAxes: true, anchorOffset: 1.0, anchorsOn: true, zAnchorsOn: true, zAnchorOffset: 1.0, allow3D: false };
 /* Anchors: fixed points that pull on a corner of the model. Each anchor is { corner, out, side }: its position is
    corner + offset * out + side, so the anchor-offset slider moves it along 'out'. Lines: two anchors at each end (as before);
@@ -287,7 +287,7 @@ function buildSphereNet(kind) {
 }
 
 /* ---- m7.x: platonic solids. Every solid is a network: its corners are points, its edges are strings, its faces are cells
-   (the area law of a face resists shrinking, so a closed solid is held open like a ball; faces only, there is no volume energy). m7.1 - m7.5 have their corners on the unit sphere.
+   (the area law of a face resists shrinking, and the same law on the VOLUME of every closed solid holds it open like a ball; the switch 'Solids hold energy in' chooses faces + volume, faces only or volume only). m7.1 - m7.5 have their corners on the unit sphere.
    m7.6 is the nested compound of the 'Inner Solids' diagram: only the icosahedron's corners are on the unit sphere; the dodecahedron
    (from the chord crossings), five cubes, ten tetrahedra and five octahedra sit inside it. Where two strings cross at a corner of another
    solid the string is split there (as in the lattices), and corners that coincide are one point. ---- */
@@ -424,18 +424,31 @@ const POLY = (() => {
       });
       return [a, ...on.sort((u, v) => u[0] - v[0]).map(o => o[1]), b];
     };
-    const seen = new Set(), pairs = [], faces = [];
+    const seen = new Set(), pairs = [], faces = [], faceKey = new Map(), solidList = [];
     const pushPair = (i, j) => { const k = i < j ? i + '-' + j : j + '-' + i; if (!seen.has(k)) { seen.add(k); pairs.push([pts[i], pts[j]]); } };
     for (const S of solids) {
       const id = S.V.map(v => at(arr(v)));
       for (const [i, j] of S.E) { const c = chain(id[i], id[j]); for (let k = 0; k + 1 < c.length; k++) pushPair(c[k], c[k + 1]); }
-      for (const f of S.F) {
+      // every solid keeps the list of its faces: { f: index into faces, apex: the point the volume triangles start from (-1 = the average of the face's corners), s: +1/-1 so that the face is oriented outward }
+      const sc = [0, 1, 2].map(a => S.V.reduce((t, v) => t + arr(v)[a], 0) / S.V.length), mine = [];
+      S.F.forEach((f, fi) => {
         const loop = [];
         for (let k = 0; k < f.length; k++) { const c = chain(id[f[k]], id[f[(k + 1) % f.length]]); loop.push(...c.slice(0, -1)); }
-        faces.push(loop);
-      }
+        const key = loop.slice().sort((a, b) => a - b).join(',');   // a face shared by two solids is ONE cell (its area energy is counted once)
+        let fx = faceKey.get(key);
+        if (fx === undefined) { fx = faces.length; faceKey.set(key, fx); faces.push(loop); }
+        let w = [0, 0, 0], cc = [0, 0, 0];
+        for (let k = 0; k < loop.length; k++) {
+          const p = pts[loop[k]], q = pts[loop[(k + 1) % loop.length]];
+          w[0] += p[1] * q[2] - p[2] * q[1]; w[1] += p[2] * q[0] - p[0] * q[2]; w[2] += p[0] * q[1] - p[1] * q[0];
+          for (let a = 0; a < 3; a++) cc[a] += p[a] / loop.length;
+        }
+        const out = w[0] * (cc[0] - sc[0]) + w[1] * (cc[1] - sc[1]) + w[2] * (cc[2] - sc[2]);
+        mine.push({ f: fx, apex: S.apex ? at(arr(S.apex[fi])) : -1, s: out >= 0 ? 1 : -1 });
+      });
+      if (mine.length) solidList.push(mine);
     }
-    return { pts, pairs, faces };
+    return { pts, pairs, faces, solids: solidList };
   }
   const icoS = { V: ico, E: icoEdges, F: icoFaces }, dodS = { V: dod, E: dodEdges, F: dodFaces };
   const cube0 = cubeSolid(cubes[0]);
@@ -495,6 +508,7 @@ const POLY = (() => {
     icoFaces.forEach(([i, j, k], f) => { for (const c of [i, j, k]) E.push([C0 + f, c]); for (const [a, b] of [[i, j], [j, k], [i, k]]) E.push([C0 + f, M0 + mk(a, b)]); });
     return { V, E, F: [] };
   })();
+  const icoS12 = { V: ico, E: icoEdges, F: icoFaces, apex: ico12Extra.V.slice(12 + 30) };   // m7.1: the volume triangles of face f start from its own middle point
   // ---- m7.3 / m7.4: the compounds of five cubes and five tetrahedra (all corners are the 20 corners of the dodecahedron, on the unit sphere) ----
   const crossNodes = solids => {   // every point where two edges of DIFFERENT solids cross inside both edges
     const sb = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dt = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], ln = a => Math.hypot(a[0], a[1], a[2]);
@@ -524,7 +538,7 @@ const POLY = (() => {
   const tets5 = cubes.flatMap(V => [scaleTo1(tet4(V, 0)), scaleTo1(tet4(V, 1))]);   // both tetrahedra of every cube: ten tetrahedra (five star tetrahedra); every corner belongs to two of them
   const crossSolid = list => ({ V: crossNodes(list).map(x => new V3(...x)), E: [], F: [] });
   const sets = {
-    ico12: [icoS, ico12Extra],
+    ico12: [icoS12, ico12Extra],
     dod20: [scaleTo1(dodS)],
     hex8: [crossSolid(cubes5), ...cubes5],   // m7.3: five cubes, every crossing of two edges is a point
     stella8: [crossSolid(tets5), ...tets5],   // m7.4: ten tetrahedra (five star tetrahedra), every crossing of two edges is a point
@@ -567,10 +581,10 @@ const POLY = (() => {
     console.log('m7.5 octahedron compound:', JSON.stringify(N.report));
     // the 30 dodecahedron strings are always part of the structure (they complete the pentakis dodecahedron): 180 + 30 = 210 strings
     N.build = (core, extra) => {   // optional core lines (centre to the 30 corners) and the optional 30 dodecahedron strings
-      const net = core ? network([...OCT5.solids, coreOf(CORNERS.oct6)]) : { pts: N.pts, pairs: N.pairs.slice(), faces: N.faces };
+      const net = core ? network([...OCT5.solids, coreOf(CORNERS.oct6)]) : { pts: N.pts, pairs: N.pairs.slice(), faces: N.faces, solids: N.solids };
       const groups = net.pairs.map(([p, q]) => (ln(p) < 1e-9 || ln(q) < 1e-9) ? 8 : (kind(p) !== 'c' && kind(q) !== 'c') ? 3 : 5);
       if (extra) { net.pairs.push(...N.extra); groups.push(...N.extra.map(() => 2)); }
-      return { pts: net.pts, pairs: net.pairs, faces: net.faces, groups };
+      return { pts: net.pts, pairs: net.pairs, faces: net.faces, solids: net.solids, groups };
     };
   }
   out.counts = { dod: dod.length, dodEdges: dodEdges.length, cubes: cubes.length };
@@ -580,7 +594,7 @@ const POLY = (() => {
   const defs = { ico12: 'Icosahedron', dod20: 'Dodecahedron', hex8: 'Hexahedron Compound', stella8: 'Tetrahedron Compound', oct6: 'Octahedron Compound', compound: 'Platonic Compound' };
   for (const [k, title] of Object.entries(defs)) {
     const N = POLY[k];
-    GEOMETRIES[k] = { title, noOrigin: true, OUTER_XY: [], INNER_XY: N.pts, pairsXY: N.pairs, faces: N.faces,
+    GEOMETRIES[k] = { title, noOrigin: true, OUTER_XY: [], INNER_XY: N.pts, pairsXY: N.pairs, faces: N.faces, solids: N.solids,
                       overlay: { centres: [[0, 0, 0]], axes: true }, camZ: 4.2, tiny: true, groups: N.groups, startSolids: (k === 'ico12' || k === 'oct6') ? k : undefined,
                       build: N.build, coreOK: ['ico12', 'stella8', 'oct6'].includes(k), extraOK: k === 'oct6', anchors3: N.corners };
   }
@@ -665,7 +679,7 @@ try {
 const GEO = GEOMETRIES[selectedVersion];
 if (GEO.build) {   // the optional strings of the polyhedra
   const v = GEO.build(CORE_ON && GEO.coreOK, DODEDGES_ON && GEO.extraOK);
-  GEO.INNER_XY = v.pts; GEO.pairsXY = v.pairs; GEO.faces = v.faces; if (v.groups) GEO.groups = v.groups;
+  GEO.INNER_XY = v.pts; GEO.pairsXY = v.pairs; GEO.faces = v.faces; if (v.solids) GEO.solids = v.solids; if (v.groups) GEO.groups = v.groups;
 }
 // extra strings belong to the pentakis dodecahedron only
 const INNER_XY = GEO.INNER_XY;
@@ -675,7 +689,7 @@ const ZANCH = (ZANCHORS_ON && GEO.zAnchor) ? [{ s: 1, y: 1 }, { s: 1, y: -1 }] :
 // m7.x: one anchor per corner of the platonic solids, straight out from the centre (distance = the anchor distance slider, 1 at the start)
 const ANCH3 = ANCHORS_ON ? (GEO.anchors3 || []).map(c => { const r = Math.hypot(c[0], c[1], c[2]); return { corner: c, dir: [c[0] / r, c[1] / r, c[2] / r] }; }) : [];
 const ANCH_XY = ANCH.map(a => anchorPos(a, 1.0));                         // where they are first built (the offset slider moves them)
-document.title = GEO.title + ' · Primal Tension v5.9';
+document.title = GEO.title + ' · Primal Tension v6.0';
 camera.position.set(0, 0, GEO.camZ);
 camera.lookAt(0, 0, 0);
 controls.target.set(0, 0, 0);
