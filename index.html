@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, user-scalable=no">
+  <title>Primal Tension — twenty-two models, one physics (v5.9)</title>
+  <style>
+    body { margin: 0; overflow: hidden; font-family: Arial, sans-serif; }
+    .point-label {
+      display: inline-flex; align-items: center; justify-content: center;
+      width: 24px; height: 24px; border-radius: 50%; background: black; color: white;
+      font-weight: bold; font-size: 11px; line-height: 1;
+      box-shadow: 0 0 0 2px white; pointer-events: none; box-sizing: border-box; padding: 0;
+    }
+    .centre-label { width: 24px; height: 24px; }
+    .point-label.tiny { width: 7px; height: 7px; font-size: 0; box-shadow: 0 0 0 1px white; }
+    .intersection-label { background: #222; box-shadow: 0 0 0 2px #aaa; font-size: 9px; }
+    @media (max-width: 600px) {
+      .point-label { width: 20px; height: 20px; font-size: 9px; }
+      .centre-label { width: 20px; height: 20px; }
+      .intersection-label { font-size: 7px; }
+    }
+    #spinHud {
+      position: absolute; top: 12px; right: 12px; padding: 10px 14px;
+      background: rgba(0,0,0,0.75); border: 1px solid #335577; border-radius: 8px;
+      color: #cfe8ff; font-family: monospace; font-size: 11px;
+      pointer-events: none; min-width: 220px;
+    }
+    #spinHud .hdr { color: #fff; font-weight: bold; margin-bottom: 6px;
+      letter-spacing: 1px; font-size: 10px; }
+    #spinHud .row { display: flex; justify-content: space-between; line-height: 1.65; }
+    #spinHud .dim { color: #6688aa; }
+    #spinHud b { color: #88ccff; }
+    #spinHud b.warn { color: #ff6666; }
+    #spinHud b.good { color: #66ff99; }
+    #spinHud .min-btn {
+      position: absolute; top: 6px; right: 8px;
+      width: 18px; height: 18px; line-height: 16px;
+      text-align: center; font-size: 12px; font-weight: bold;
+      color: #88aacc; cursor: pointer; pointer-events: auto;
+      border-radius: 4px; user-select: none;
+    }
+    #spinHud .min-btn:hover { color: #fff; background: rgba(255,255,255,0.12); }
+    #spinHud.minimized { padding: 6px 28px 6px 10px; min-width: auto; }
+    #spinHud.minimized .hud-body { display: none; }
+    #spinHud.minimized .hdr-main { margin-bottom: 0; }
+    @media (max-width: 600px) {
+      #spinHud { font-size: 9px; min-width: 160px; padding: 8px 10px; }
+      #spinHud .min-btn { width: 16px; height: 16px; font-size: 11px; top: 4px; right: 6px; }
+    }
+    #infoHud {
+      position: absolute; top: 12px; left: 12px; padding: 10px 14px;
+      background: rgba(0,0,0,0.75); border: 1px solid #335577; border-radius: 8px;
+      color: #cfe8ff; font-family: monospace; font-size: 11px;
+      pointer-events: none; min-width: 200px;
+    }
+    #infoHud .hdr { color: #fff; font-weight: bold; margin-bottom: 6px;
+      letter-spacing: 1px; font-size: 10px; }
+    #infoHud .ver { margin-top: 8px; padding: 4px 6px; border-radius: 5px; }
+    #infoHud .ver.sel { opacity: 1; background: rgba(80,140,200,0.18); box-shadow: inset 0 0 0 1px #4a7fbf; }
+    #infoHud .ver .name { color: #fff; font-weight: bold; margin-bottom: 2px; }
+    #infoHud .ver .note { color: #88aacc; margin: 2px 0 4px; max-width: 260px; line-height: 1.4; white-space: normal; }
+    #spinHud .hide { display: none; }
+    #infoHud .row { display: flex; justify-content: space-between; gap: 10px; line-height: 1.6; }
+    #infoHud .dim { color: #6688aa; }
+    #infoHud b { color: #88ccff; }
+    #infoHud .min-btn {
+      position: absolute; top: 6px; right: 8px;
+      width: 18px; height: 18px; line-height: 16px;
+      text-align: center; font-size: 12px; font-weight: bold;
+      color: #88aacc; cursor: pointer; pointer-events: auto;
+      border-radius: 4px; user-select: none;
+    }
+    #infoHud .min-btn:hover { color: #fff; background: rgba(255,255,255,0.12); }
+    #infoHud.minimized { padding: 6px 28px 6px 10px; min-width: auto; }
+    #infoHud.minimized .hud-body { display: none; }
+    #infoHud.minimized .hdr-main { margin-bottom: 0; }
+    @media (max-width: 600px) {
+      #infoHud { font-size: 9px; min-width: 150px; padding: 8px 10px; }
+      #infoHud .min-btn { width: 16px; height: 16px; font-size: 11px; top: 4px; right: 6px; }
+    }
+  </style>
+</head>
+<body>
+  <div id="infoHud">
+    <div class="min-btn" id="infoMin" title="Minimize / expand">▾</div>
+    <div class="hdr hdr-main">INFO</div>
+    <div class="hud-body">
+      <div class="ver sel" id="infoBody"></div>
+    </div>
+  </div>
+  <div id="spinHud">
+    <div class="min-btn" id="hudMin" title="Minimize / expand">▾</div>
+    <div class="hdr hdr-main">CONSERVED QUANTITIES</div>
+    <div class="hud-body">
+      <div class="row"><span class="dim">E total</span><b id="hudE">0.0000</b></div>
+      <div class="row"><span class="dim">T (kinetic)</span><b id="hudT">0.0000</b></div>
+      <div class="row"><span class="dim">U potential</span><b id="hudU">0.0000</b></div>
+      <div class="row"><span class="dim">ΔE drift</span><b id="hudDE" class="good">0.0000</b></div>
+      <div class="hdr" style="margin-top:10px">MOMENTUM</div>
+      <div class="row"><span class="dim">|P total| (linear)</span><b id="hudP">0.0000</b></div>
+      <div class="row need-centre"><span class="dim">|L centre|</span><b id="hudLc">0.0000</b></div>
+      <div class="row"><span class="dim">|L total |</span><b id="hudLt">0.0000</b></div>
+      <div class="row need-centre"><span class="dim">|r centre|</span><b id="hudR">0.0000</b></div>
+      <div class="row need-centre"><span class="dim">F radial</span><b id="hudFr">0.0000</b></div>
+      <div class="row"><span class="dim">substeps</span><b id="hudSub">20</b></div>
+      <div class="row"><span class="dim">mean length (× start)</span><b id="hudStretch">0</b></div>
+      <div class="row need-centre"><span class="dim">degree (centre)</span><b id="hudDeg">0</b></div>
+      <div class="row need-centre"><span class="dim">inertia (centre)</span><b id="hudMass">1</b></div>
+      <div class="row"><span class="dim">link law</span><b id="hudLaw">spring</b></div>
+      <div class="row need-cells"><span class="dim">cells (flipped)</span><b id="hudFaces">0</b></div>
+      <div class="row need-cells"><span class="dim">smallest cell (× start)</span><b id="hudFaceMin">1</b></div>
+      <div class="row"><span class="dim">shortest string</span><b id="hudMinLen">0</b></div>
+      <div class="row need-multi"><span class="dim">length spread σ (× start)</span><b id="hudSigma">0</b></div>
+      <div class="row need-multi"><span class="dim">strings &lt; 0.88 × start</span><b id="hudShort">0</b></div>
+      <div class="row need-line"><span class="dim">order inversions (line)</span><b id="hudInv">n/a</b></div>
+    </div>
+  </div>
+  <!-- three.js r128 (classic builds, so the scripts below can share one scope and also run from a plain file) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/dat-gui/0.7.9/dat.gui.min.js"></script>
+  <script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
+  <script src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+  <script src="https://unpkg.com/three@0.128.0/examples/js/renderers/CSS2DRenderer.js"></script>
+  <script>
+'use strict';
+/* index.html - the main container: the page, the scene, the camera and its controls, the label renderer.
+   The other files run after this one, in this order, and share its names:
+     geometry.js   the models and their points / strings / cells
+     math.js       the physics
+     ui.js         panels, labels, drawn strings, menu
+   and the second script below (Pac-Man box, camera lock, the animation loop) runs last. */
+const OrbitControls = THREE.OrbitControls, CSS2DRenderer = THREE.CSS2DRenderer, CSS2DObject = THREE.CSS2DObject;
+
+
+/* ============================================================
+   Scene, camera, renderer
+   ============================================================ */
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x1a1a1a);
+const camera = new THREE.PerspectiveCamera(45, innerWidth / innerHeight, 0.1, 20000); // far plane was 100: anything >100 from the camera was clipped
+camera.position.set(0, 0, 3.4);
+camera.lookAt(0, 0, 0);
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setSize(innerWidth, innerHeight);
+renderer.setPixelRatio(devicePixelRatio);
+document.body.appendChild(renderer.domElement);
+const labelRenderer = new CSS2DRenderer();
+labelRenderer.setSize(innerWidth, innerHeight);
+labelRenderer.domElement.style.position = 'absolute';
+labelRenderer.domElement.style.top = '0px';
+labelRenderer.domElement.style.pointerEvents = 'none';
+document.body.appendChild(labelRenderer.domElement);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.05;
+controls.target.set(0, 0, 0);
+scene.add(new THREE.AmbientLight(0x404060));
+const dl = new THREE.DirectionalLight(0xffffff, 0.6);
+dl.position.set(1, 1, 1); scene.add(dl);
+const bl = new THREE.DirectionalLight(0x446688, 0.5);
+bl.position.set(-1, -0.5, -0.5); scene.add(bl);
+  </script>
+  <script src="geometry.js"></script>
+  <script src="math.js"></script>
+  <script src="ui.js"></script>
+  <script>
+'use strict';
+/* ============================================================
+   PAC-MAN BOX + CAMERA LOCK
+   The wrap moves the WHOLE cluster as one rigid piece whenever its centre of
+   mass leaves the box, so the physics is unchanged (forces only depend on
+   distances between points). It is a tracking aid, not a boundary force.
+   Skipped while Lock Shell / Freeze are on (locked points are pinned in place).
+   ============================================================ */
+const wrapBoxLines = new THREE.LineSegments(
+  new THREE.EdgesGeometry(new THREE.BoxGeometry(2, 2, 2)),
+  new THREE.LineBasicMaterial({ color: 0x5577bb, transparent: true, opacity: 0.55 })
+);
+wrapBoxLines.frustumCulled = false;
+scene.add(wrapBoxLines);
+
+function wrapCluster() {
+  wrapBoxLines.visible = params.wrapBox;
+  wrapBoxLines.scale.setScalar(params.wrapHalf);
+  if (!params.wrapBox || params.freezeShell || params.lockOuter || anchorNodes.length) return;
+  const H = params.wrapHalf, L = 2 * H;
+  let cx = 0, cy = 0, cz = 0;
+  for (let i = 0; i < N; i++) { const p = physNodes[i].pos; cx += p.x; cy += p.y; cz += p.z; }
+  cx /= N; cy /= N; cz /= N;
+  const sx = -L * Math.round(cx / L), sy = -L * Math.round(cy / L), sz = -L * Math.round(cz / L);
+  if (sx === 0 && sy === 0 && sz === 0) return;
+  for (let i = 0; i < N; i++) physNodes[i].pos.set(
+    physNodes[i].pos.x + sx, physNodes[i].pos.y + sy, physNodes[i].pos.z + sz);
+  // keep the centre trail continuous: shift its stored points by the same amount
+  for (let k = 0; k < trailCount; k++) {
+    trailPositions[k*3] += sx; trailPositions[k*3+1] += sy; trailPositions[k*3+2] += sz;
+  }
+  trailGeom.attributes.position.needsUpdate = true;
+}
+
+let lastFollow = null;
+const _follow = new THREE.Vector3();
+function applyCameraLock() {
+  if (!params.lockCamera || centerNodeIdx < 0) { lastFollow = null; return; }
+  if (params.lockTarget === 'centre') {
+    _follow.copy(physNodes[centerNodeIdx].pos);
+  } else {
+    _follow.set(0, 0, 0);
+    for (let i = 0; i < N; i++) _follow.addScaledVector(physNodes[i].pos, cmW[i]);
+    _follow.multiplyScalar(1 / totalMass);
+  }
+  // First frame after switching on: re-centre on the cluster, keeping your current zoom/angle.
+  const delta = lastFollow ? _follow.clone().sub(lastFollow) : _follow.clone().sub(controls.target);
+  camera.position.add(delta);
+  controls.target.add(delta);
+  lastFollow = _follow.clone();
+}
+
+function animate() {
+  requestAnimationFrame(animate);
+  if (params.run) {
+    if (useAdaptive()) {
+      stepsThisFrame = adaptiveFrame();
+    } else {
+      const dt = 1 / params.substeps;
+      for (let s = 0; s < params.substeps; s++) physicsStep(dt);
+      stepsThisFrame = params.substeps;
+    }
+  }
+  wrapCluster();
+  measureSpin();
+  updateGeometry();
+  const E = computeEnergy();
+  updateHud(E);
+  applyCameraLock();
+  controls.update();
+  renderer.render(scene, camera);
+  labelRenderer.render(scene, camera);
+}
+animate();
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+  labelRenderer.setSize(window.innerWidth, window.innerHeight);
+});
+  </script>
+</body>
+</html>
