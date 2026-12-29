@@ -194,6 +194,7 @@ function linkEnergyConstant(x, T, w) {
    Below the absolute area AREA_MIN the energy continues as a straight line: a numerical guard so numbers stay finite, not physics.
    ============================================================ */
 const AREA_MIN = 1e-12;   // numerical guard (one tiny absolute area, the same for every cell): below it the energy continues as a straight line
+const SOLIDS = [];      // m7.x: the closed solids of the model, each { faces: [{ idx: Int32Array of point indices, apex: point index or -1, s: +1/-1 }] }
 const cells = [];       // { idx: Int32Array (points in order), arcs: [indices of its curved strings], A0 (starting area: readout only), n0: starting unit normal }
 const _fa = [0, 0, 0];
 function vecArea(idx, out) {
@@ -286,6 +287,14 @@ function cellSegSum(cell) {
   console.log('Cells found:', cells.length);
 })();
 
+(function buildSolids() {
+  if (!GEO.solids || !GEO.faces) return;
+  const nodeAt = q => physNodes.findIndex(n => Math.abs(n.pos.x - q[0]) < 1e-3 && Math.abs(n.pos.y - q[1]) < 1e-3 && Math.abs(n.pos.z - (q[2] || 0)) < 1e-3);
+  for (const sol of GEO.solids) {
+    SOLIDS.push({ faces: sol.map(r => ({ idx: Int32Array.from(GEO.faces[r.f].map(i => nodeAt(GEO.INNER_XY[i]))), apex: r.apex >= 0 ? nodeAt(GEO.INNER_XY[r.apex]) : -1, s: r.s })) });
+  }
+})();
+
 /* ---- Auto step size (used while an area law is on, or the law has a stiff short-range push: double well, Lennard-Jones) ----
    The walls are very stiff when a cell is nearly squeezed shut or a string is nearly squeezed to nothing, and a fixed time step can
    overshoot them and blow the network up. Each frame still covers the same stretch of simulated time, but it is cut into as many steps
@@ -294,7 +303,7 @@ function cellSegSum(cell) {
 const AUTO_STEP_CAP = 600;
 let stepsThisFrame = 0;
 const needStr = () => params.linkLaw === 'lj' || params.linkLaw === 'double' || params.linkLaw === 'bounded';
-const needCells = () => params.areaLaw !== 'off' && getForces().tension > 0 && (cells.length > 0 || !!CONT);
+const needCells = () => params.areaLaw !== 'off' && getForces().tension > 0 && (cells.length > 0 || SOLIDS.length > 0 || !!CONT);
 const useAdaptive = () => params.autoStep && (needCells() || needStr());
 function adaptiveFrame() {
   const hmax = 1 / params.substeps;
@@ -327,6 +336,7 @@ function adaptiveFrame() {
 Object.assign(params, UNIVERSAL_DEFAULTS, { anchorsOn: ANCHORS_ON, zAnchorsOn: ZANCHORS_ON });   // one set of starting values for every model; saved settings (below) override them
 const LAWS = ['hooke', 'constant', 'soft', 'double', 'lj', 'bounded'];
 const AREA_LAWS = ['off', 'gas', 'wave', 'inverse', 'invsq'];
+const SOLIDS_MODES = ['both', 'faces', 'volume'];
 const PERSIST_NUM = ['tensionN',
   'substeps', 'wrapHalf', 'softWidth',
   'stringInertia', 'lawScale', 'wallGap', 'wellGap', 'anchorOffset', 'zAnchorOffset'];   // an old saved 'pressure' is ignored
@@ -335,7 +345,7 @@ const PERSIST_BOOL = ['freezeShell', 'lockOuter', 'showEdges', 'showLabels', 'sh
 function saveSettings() {
   try {
     const o = {};
-    for (const k of [...PERSIST_NUM, ...PERSIST_BOOL, 'labelMode', 'lockTarget', 'linkLaw', 'areaLaw']) o[k] = params[k];
+    for (const k of [...PERSIST_NUM, ...PERSIST_BOOL, 'labelMode', 'lockTarget', 'linkLaw', 'areaLaw', 'solidsMode']) o[k] = params[k];
     sessionStorage.setItem('planck2DSettings', JSON.stringify(o));
   } catch (e) {}
 }
@@ -348,6 +358,7 @@ try {
     if (o.lockTarget === 'com' || o.lockTarget === 'centre') params.lockTarget = o.lockTarget;
     if (LAWS.includes(o.linkLaw)) params.linkLaw = o.linkLaw;
     if (AREA_LAWS.includes(o.areaLaw)) params.areaLaw = o.areaLaw;
+    if (SOLIDS_MODES.includes(o.solidsMode)) params.solidsMode = o.solidsMode;
   }
 } catch (e) {}
 window.addEventListener('beforeunload', saveSettings);
@@ -375,6 +386,7 @@ if (saved.has('linkLaw') && LAWS.includes(saved.get('linkLaw'))) {
 if (saved.has('areaLaw') && AREA_LAWS.includes(saved.get('areaLaw'))) {
   params.areaLaw = saved.get('areaLaw');
 }
+if (saved.has('solidsMode') && SOLIDS_MODES.includes(saved.get('solidsMode'))) params.solidsMode = saved.get('solidsMode');
 if (!params.showLabels && params.labelMode !== 'none') params.labelMode = 'none';   // an old saved 'labels off' becomes the label mode 'none'
 params.showLabels = params.labelMode !== 'none';
 applyAnchorOffset();
@@ -393,20 +405,29 @@ refreshMass();
      inverse  U = kT / A            dU/dA = -kT / A^2
      invsq    U = kT / A^2          dU/dA = -2 kT / A^3
    Below AREA_MIN the energy continues as the straight line through (AREA_MIN, U(AREA_MIN)) with slope dU/dA(AREA_MIN): a numerical guard only. */
-function areaLawRaw(A, kT) {
+/* ---- The same laws for every enclosed space: its SIZE S (area of a face, dimension 2; volume of a solid, dimension 3; unit size = 1) and kT, nothing else.
+     gas      U = -kT ln S           dU/dS = -kT / S
+     wave     U = kT / S^(1/dim)     dU/dS = -kT / (dim S^(1/dim + 1))      (dim = 2: kT / sqrt(A); dim = 3: kT / V^(1/3))
+     inverse  U = kT / S             dU/dS = -kT / S^2
+     invsq    U = kT / S^2           dU/dS = -2 kT / S^3
+   (For gas, inverse and invsq the dimension does not enter: the law is applied to the size itself. Only the wave law has a dimension in it.)
+   Below SIZE_MIN the energy continues as the straight line through (SIZE_MIN, U(SIZE_MIN)) with slope dU/dS(SIZE_MIN): a numerical guard only. */
+function sizeLawRaw(S, kT, dim) {
   switch (params.areaLaw) {
-    case 'gas': return [-kT * Math.log(A), -kT / A];
-    case 'wave': { const r = Math.sqrt(A); return [kT / r, -kT / (2 * A * r)]; }
-    case 'inverse': return [kT / A, -kT / (A * A)];
-    case 'invsq': return [kT / (A * A), -2 * kT / (A * A * A)];
+    case 'gas': return [-kT * Math.log(S), -kT / S];
+    case 'wave': { const q = Math.pow(S, -1 / dim); return [kT * q, -kT * q / (dim * S)]; }
+    case 'inverse': return [kT / S, -kT / (S * S)];
+    case 'invsq': return [kT / (S * S), -2 * kT / (S * S * S)];
     default: return [0, 0];
   }
 }
-function areaTU(A, kT) {
-  if (A >= AREA_MIN) return areaLawRaw(A, kT);
-  const e = areaLawRaw(AREA_MIN, kT);
-  return [e[0] + e[1] * (A - AREA_MIN), e[1]];
+function sizeTU(S, kT, dim) {
+  if (S >= AREA_MIN) return sizeLawRaw(S, kT, dim);
+  const e = sizeLawRaw(AREA_MIN, kT, dim);
+  return [e[0] + e[1] * (S - AREA_MIN), e[1]];
 }
+const areaTU = (A, kT) => sizeTU(A, kT, 2);     // a face or cell: dimension 2
+const volTU = (V, kT) => sizeTU(V, kT, 3);      // a solid: dimension 3 (the same tiny absolute guard 1e-12)
 /* ---- m2.1: the single loop of radius R (one coordinate): the same law and the same cell energy, applied to one string
    of length 2 pi R round one cell of area pi R^2 ---- */
 function ringTU(R) {
@@ -421,10 +442,13 @@ function ringTU(R) {
 }
 const ARC_AMAX = 1.4;   // largest half-angle of a curved string (radians) before it continues as a straight-line extension
 const G = new Float64Array(3 * N);   // gradient of U with respect to every coordinate
+let lastMinThick = Infinity;
 let lastMinR = Infinity, lastMinChord = Infinity, lastMinGap = Infinity;
 function evalAll() {
   const kT = getForces().tension;
   const areaOn = params.areaLaw !== 'off';
+  const faceE = areaOn && !(SOLIDS.length && params.solidsMode === 'volume');   // faces carry energy (not in 'volume only')
+  const volE = areaOn && SOLIDS.length > 0 && params.solidsMode !== 'faces';
   G.fill(0);
   let U = 0, minChord = Infinity, minGap = Infinity;
   for (let e = 0; e < physEdges.length; e++) {
@@ -479,7 +503,7 @@ function evalAll() {
       }
       const r = per > 0 ? 2 * (Sl + seg) / per : 0;   // inradius proxy (area incl. the curved segments), used by the automatic step
       if (r < minR) minR = r;
-      const cu = areaTU(Sl + seg, kT);
+      const cu = faceE ? areaTU(Sl + seg, kT) : [0, 0];
       U += cu[0];
       const Uc1 = cu[1];
       const ux = Sl > 1e-12 ? _fa[0] / Sl : cell.n0[0], uy = Sl > 1e-12 ? _fa[1] / Sl : cell.n0[1], uz = Sl > 1e-12 ? _fa[2] / Sl : cell.n0[2];
@@ -506,6 +530,52 @@ function evalAll() {
       loopForce(idx, 1); arcForce(cell.arcs, 1);
       if (cell.hole) loopForce(cell.hole, -1);
       if (cell.arcsNeg) arcForce(cell.arcsNeg, -1);
+    }
+  }
+  if (volE) {
+    // the volume of each closed solid = signed sum over its faces of the tetrahedra (0, apex, p_k, p_k+1) with every face oriented outward;
+    // the apex is the face's own middle point (m7.1) or the average of its corners. Force = -dU/dV x exact gradient of V.
+    for (let si = 0; si < SOLIDS.length; si++) {
+      const faces = SOLIDS[si].faces;
+      let V = 0, S = 0;
+      for (let fi = 0; fi < faces.length; fi++) {
+        const fc = faces[fi], idx = fc.idx, n = idx.length;
+        let cx, cy, cz;
+        if (fc.apex >= 0) { const c = physNodes[fc.apex].pos; cx = c.x; cy = c.y; cz = c.z; }
+        else { cx = cy = cz = 0; for (let k = 0; k < n; k++) { const p = physNodes[idx[k]].pos; cx += p.x; cy += p.y; cz += p.z; } cx /= n; cy /= n; cz /= n; }
+        let wx = 0, wy = 0, wz = 0;
+        for (let k = 0; k < n; k++) {
+          const p = physNodes[idx[k]].pos, q = physNodes[idx[(k + 1) % n]].pos;
+          wx += p.y * q.z - p.z * q.y; wy += p.z * q.x - p.x * q.z; wz += p.x * q.y - p.y * q.x;
+          const ax = p.x - cx, ay = p.y - cy, az = p.z - cz, bx = q.x - cx, by = q.y - cy, bz = q.z - cz;
+          S += 0.5 * Math.hypot(ay * bz - az * by, az * bx - ax * bz, ax * by - ay * bx);
+        }
+        V += fc.s * (cx * wx + cy * wy + cz * wz) / 6;
+      }
+      const vu = volTU(V, kT);
+      U += vu[0];
+      const dUdV = vu[1], thick = S > 0 ? Math.max(3 * V / S, 0) : 0;   // solid thickness (3 volume / surface), used by the automatic step
+      if (thick < minR) minR = thick;
+      for (let fi = 0; fi < faces.length; fi++) {
+        const fc = faces[fi], idx = fc.idx, n = idx.length, f6 = dUdV * fc.s / 6;
+        let cx, cy, cz;
+        if (fc.apex >= 0) { const c = physNodes[fc.apex].pos; cx = c.x; cy = c.y; cz = c.z; }
+        else { cx = cy = cz = 0; for (let k = 0; k < n; k++) { const p = physNodes[idx[k]].pos; cx += p.x; cy += p.y; cz += p.z; } cx /= n; cy /= n; cz /= n; }
+        let wx = 0, wy = 0, wz = 0;
+        for (let k = 0; k < n; k++) {
+          const p = physNodes[idx[k]].pos, q = physNodes[idx[(k + 1) % n]].pos;
+          wx += p.y * q.z - p.z * q.y; wy += p.z * q.x - p.x * q.z; wz += p.x * q.y - p.y * q.x;
+        }
+        const own = fc.apex >= 0 ? 0 : 1 / n;
+        for (let k = 0; k < n; k++) {
+          const i = idx[k], pm = physNodes[idx[(k + n - 1) % n]].pos, pp = physNodes[idx[(k + 1) % n]].pos;
+          const dx = pm.x - pp.x, dy = pm.y - pp.y, dz = pm.z - pp.z;
+          G[3 * i] += f6 * (cy * dz - cz * dy + own * wx);
+          G[3 * i + 1] += f6 * (cz * dx - cx * dz + own * wy);
+          G[3 * i + 2] += f6 * (cx * dy - cy * dx + own * wz);
+        }
+        if (fc.apex >= 0) { const a = fc.apex; G[3 * a] += f6 * wx; G[3 * a + 1] += f6 * wy; G[3 * a + 2] += f6 * wz; }
+      }
     }
   }
   lastMinR = minR; lastMinChord = minChord; lastMinGap = minGap;
